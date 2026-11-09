@@ -326,6 +326,177 @@ describe("打开历史会话即恢复（token 用量显示）", () => {
     expect(activeSessionTab()?.effort).toBeNull();
     expect(store.toast).toContain("已回退");
   });
+
+  it("打开历史会话先加载新快照模型目录，避免失效旧模型被误判为可用", async () => {
+    store.threads = [];
+    store.models = [];
+    store.modelsLoaded = false;
+    store.toast = "";
+    mockedInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "thread_read") {
+        return Promise.resolve({
+          thread: { id: "t2", cwd: "D:/repo", name: null, turns: [] },
+        });
+      }
+      if (cmd === "codex_rpc") {
+        const method = (args as { method?: string })?.method;
+        if (method === "model/list") {
+          return Promise.resolve({ data: [DEFAULT_MODEL] });
+        }
+        if (method === "config/read") {
+          return Promise.resolve({
+            config: {
+              model: DEFAULT_MODEL.model,
+              model_reasoning_effort: "high",
+            },
+          });
+        }
+        if (method === "thread/turns/list") {
+          return Promise.resolve({ data: [], nextCursor: null });
+        }
+      }
+      if (cmd === "goal_get") return Promise.resolve({});
+      if (cmd === "sessions_get") {
+        return Promise.resolve({ model: "gone-model", effort: "max" });
+      }
+      if (cmd === "thread_resume") {
+        return Promise.resolve({
+          model: "gone-model",
+          reasoningEffort: "max",
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    expect(await openSessionTabForThread("t2")).toBe(true);
+    expect(activeSessionTab()?.model).toBe(DEFAULT_MODEL.model);
+    expect(activeSessionTab()?.effort).toBe("high");
+  });
+
+  it("恢复的旧模型失效时把新默认模型同步到服务端线程设置", async () => {
+    store.threads = [];
+    store.models = [{ ...DEFAULT_MODEL, defaultReasoningEffort: "high" }];
+    store.modelsLoaded = true;
+    store.toast = "";
+    mockedInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "thread_read") {
+        return Promise.resolve({
+          thread: { id: "t2", cwd: "D:/repo", name: null, turns: [] },
+        });
+      }
+      if (cmd === "codex_rpc") {
+        const method = (args as { method?: string })?.method;
+        if (method === "thread/turns/list") {
+          return Promise.resolve({ data: [], nextCursor: null });
+        }
+      }
+      if (cmd === "goal_get") return Promise.resolve({});
+      if (cmd === "sessions_get") {
+        return Promise.resolve({ model: "gone-model", effort: "max" });
+      }
+      if (cmd === "thread_resume") {
+        return Promise.resolve({
+          model: "gone-model",
+          reasoningEffort: "max",
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    expect(await openSessionTabForThread("t2")).toBe(true);
+    expect(mockedInvoke).toHaveBeenCalledWith("codex_rpc", {
+      method: "thread/settings/update",
+      params: {
+        threadId: "t2",
+        model: DEFAULT_MODEL.model,
+        effort: "high",
+      },
+    });
+  });
+
+  it("恢复的旧模型仍可用时保留会话选择且不重写线程设置", async () => {
+    store.threads = [];
+    store.models = [DEFAULT_MODEL];
+    store.modelsLoaded = true;
+    store.toast = "";
+    mockedInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "thread_read") {
+        return Promise.resolve({
+          thread: { id: "t2", cwd: "D:/repo", name: null, turns: [] },
+        });
+      }
+      if (cmd === "codex_rpc") {
+        const method = (args as { method?: string })?.method;
+        if (method === "thread/turns/list") {
+          return Promise.resolve({ data: [], nextCursor: null });
+        }
+      }
+      if (cmd === "goal_get") return Promise.resolve({});
+      if (cmd === "sessions_get") {
+        return Promise.resolve({
+          model: DEFAULT_MODEL.model,
+          effort: "high",
+        });
+      }
+      if (cmd === "thread_resume") {
+        return Promise.resolve({
+          model: DEFAULT_MODEL.model,
+          reasoningEffort: "high",
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    expect(await openSessionTabForThread("t2")).toBe(true);
+    expect(activeSessionTab()?.model).toBe(DEFAULT_MODEL.model);
+    expect(
+      mockedInvoke.mock.calls.filter(
+        ([cmd, args]) =>
+          cmd === "codex_rpc" &&
+          (args as { method?: string } | undefined)?.method ===
+            "thread/settings/update",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("线程模型同步失败时历史会话仍可打开并等待发送前重试", async () => {
+    store.threads = [];
+    store.models = [{ ...DEFAULT_MODEL, defaultReasoningEffort: "high" }];
+    store.modelsLoaded = true;
+    store.toast = "";
+    mockedInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "thread_read") {
+        return Promise.resolve({
+          thread: { id: "t2", cwd: "D:/repo", name: null, turns: [] },
+        });
+      }
+      if (cmd === "codex_rpc") {
+        const method = (args as { method?: string })?.method;
+        if (method === "thread/turns/list") {
+          return Promise.resolve({ data: [], nextCursor: null });
+        }
+        if (method === "thread/settings/update") {
+          return Promise.reject(new Error("同步失败"));
+        }
+      }
+      if (cmd === "goal_get") return Promise.resolve({});
+      if (cmd === "sessions_get") {
+        return Promise.resolve({ model: "gone-model", effort: "max" });
+      }
+      if (cmd === "thread_resume") {
+        return Promise.resolve({
+          model: "gone-model",
+          reasoningEffort: "max",
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    expect(await openSessionTabForThread("t2")).toBe(true);
+    expect(activeSessionTab()?.threadId).toBe("t2");
+    expect(activeSessionTab()?.resumedThreadId).toBeNull();
+    expect(store.toast).toContain("同步失败");
+  });
 });
 describe("主窗口标题固定为 Codex UI，会话标签标题沿用主窗体格式", () => {
   beforeEach(() => {
@@ -1226,5 +1397,49 @@ describe("多会话隔离：关闭/发送不触碰其它标签", () => {
     expect(params?.collaborationMode).toMatchObject({ mode: "plan" });
     expect(tab.turnActive).toBe(true);
     expect(tab.currentTurnId).toBe("turn-b");
+  });
+
+  it("后台历史标签恢复出失效模型时先同步设置再启动回合", async () => {
+    const tab = makeSessionTab("sB", "tB", {
+      model: DEFAULT_MODEL.model,
+      effort: "high",
+      resumedThreadId: null,
+    });
+    tabs.push(tab);
+    store.models = [{ ...DEFAULT_MODEL, defaultReasoningEffort: "high" }];
+    store.modelsLoaded = true;
+    mockedInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "thread_resume") {
+        return Promise.resolve({
+          model: "gone-model",
+          reasoningEffort: "max",
+        });
+      }
+      if (cmd === "codex_rpc") {
+        const method = (args as { method?: string })?.method;
+        if (method === "thread/settings/update") {
+          return Promise.resolve(undefined);
+        }
+      }
+      if (cmd === "turn_start") {
+        return Promise.resolve({ turn: { id: "turn-b" } });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await startTurnForTab(tab, "hello", []);
+
+    const reconcileIdx = mockedInvoke.mock.calls.findIndex(
+      ([cmd, args]) =>
+        cmd === "codex_rpc" &&
+        (args as { method?: string } | undefined)?.method ===
+          "thread/settings/update",
+    );
+    const turnIdx = mockedInvoke.mock.calls.findIndex(
+      ([cmd]) => cmd === "turn_start",
+    );
+    expect(reconcileIdx).toBeGreaterThan(-1);
+    expect(turnIdx).toBeGreaterThan(reconcileIdx);
+    expect(tab.resumedThreadId).toBe("tB");
   });
 });

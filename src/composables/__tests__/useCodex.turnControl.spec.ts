@@ -488,6 +488,92 @@ describe("线程级目标：设置/清除/读取/事件同步", () => {
     expect(turnIdx).toBeGreaterThan(goalIdx);
   });
 
+  it("startTurn：恢复出失效旧模型时先同步线程设置再启动回合", async () => {
+    tabs.push(
+      makeSessionTab("s1", "t1", {
+        model: DEFAULT_MODEL.model,
+        effort: "high",
+        resumedThreadId: null,
+      }),
+    );
+    activeTabId.value = "s1";
+    store.models = [{ ...DEFAULT_MODEL, defaultReasoningEffort: "high" }];
+    store.modelsLoaded = true;
+    mockedInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "thread_resume") {
+        return Promise.resolve({
+          model: "gone-model",
+          reasoningEffort: "max",
+        });
+      }
+      if (cmd === "codex_rpc") {
+        const method = (args as { method?: string })?.method;
+        if (method === "thread/settings/update") {
+          return Promise.resolve(undefined);
+        }
+      }
+      if (cmd === "turn_start") {
+        return Promise.resolve({ turn: { id: "turn-new" } });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await sendPrompt("你好");
+
+    const reconcileIdx = mockedInvoke.mock.calls.findIndex(
+      ([cmd, args]) =>
+        cmd === "codex_rpc" &&
+        (args as { method?: string } | undefined)?.method ===
+          "thread/settings/update",
+    );
+    const turnIdx = mockedInvoke.mock.calls.findIndex(
+      ([cmd]) => cmd === "turn_start",
+    );
+    expect(reconcileIdx).toBeGreaterThan(-1);
+    expect(turnIdx).toBeGreaterThan(reconcileIdx);
+    expect(activeSessionTab()?.resumedThreadId).toBe("t1");
+  });
+
+  it("startTurn：线程模型同步失败时不启动回合", async () => {
+    tabs.push(
+      makeSessionTab("s1", "t1", {
+        model: DEFAULT_MODEL.model,
+        effort: "high",
+        resumedThreadId: null,
+      }),
+    );
+    activeTabId.value = "s1";
+    store.models = [{ ...DEFAULT_MODEL, defaultReasoningEffort: "high" }];
+    store.modelsLoaded = true;
+    store.toast = "";
+    mockedInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "thread_resume") {
+        return Promise.resolve({
+          model: "gone-model",
+          reasoningEffort: "max",
+        });
+      }
+      if (cmd === "codex_rpc") {
+        const method = (args as { method?: string })?.method;
+        if (method === "thread/settings/update") {
+          return Promise.reject(new Error("同步失败"));
+        }
+      }
+      if (cmd === "turn_start") {
+        return Promise.resolve({ turn: { id: "must-not-start" } });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await sendPrompt("你好");
+
+    expect(
+      mockedInvoke.mock.calls.filter(([cmd]) => cmd === "turn_start"),
+    ).toHaveLength(0);
+    expect(store.toast).toContain("同步失败");
+    expect(activeSessionTab()?.resumedThreadId).toBeNull();
+  });
+
   it("startTurn：回合启动失败时 toast + 未聚焦通知（带归属会话）", async () => {
     tabs.push(makeSessionTab("s1", "t1", { name: "修复登录" }));
     activeTabId.value = "s1";
