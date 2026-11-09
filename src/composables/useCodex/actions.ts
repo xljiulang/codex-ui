@@ -32,7 +32,6 @@ import {
   activeSessionTab,
   allSessionTabs,
   applyResumedCollaborationMode,
-  applyResumedSettings,
   dropSessionTab,
   findSessionTabByThread,
   freshSessionTab,
@@ -45,9 +44,11 @@ import {
   effectiveSessionModelEffort,
   ensureSkills,
   ensureThreadPlugins,
+  loadModels,
   resetToNewSession,
 } from "./settings";
 import { readLastSessionId } from "./lastSession";
+import { resumeThreadAndReconcile } from "./resumeThread";
 import { switchSessionTab } from "./sessionTabs";
 import { store } from "./store";
 import {
@@ -141,6 +142,7 @@ export async function openSessionTabForThread(
     return false;
   }
   tab.origin = "history";
+  await loadModels(false, threadMeta.cwd ?? "");
   await hydrateSessionState(tab);
   return await loadThreadInto(tab, threadId, threadMeta);
 }
@@ -502,14 +504,13 @@ async function loadThreadInto(
     // 避免「只看一眼」就触发服务端围绕目标自动续跑；用户真正发消息时才恢复。
     if (!goalStatus) {
       try {
-        const res = await invoke("thread_resume", { params: { threadId } });
-        applyResumedSettings(tab, res);
+        const res = await resumeThreadAndReconcile(tab, "open");
         // 0.156.0+ 的 resume 带协作模式（权威值）；打开会话时以它为准
         applyResumedCollaborationMode(tab, res);
-        tab.resumedThreadId = threadId;
       } catch (e) {
         if (isThreadNotFound(e)) throw e; // 交给外层“会话已不存在”分支处理
-        // 其它失败：不阻断打开，token 用量可能随后续事件补上
+        // 其它失败：不阻断打开；不标记 resumed，下一次发送会重试恢复与模型同步
+        setToast(toastError(e));
       }
     }
     return true;
@@ -697,9 +698,7 @@ export async function ensureThreadResumed(tab: SessionTab): Promise<boolean> {
   const threadId = tab.threadId;
   if (!threadId || tab.resumedThreadId === threadId) return true;
   try {
-    const res = await invoke("thread_resume", { params: { threadId } });
-    applyResumedSettings(tab, res);
-    tab.resumedThreadId = threadId;
+    await resumeThreadAndReconcile(tab, "model-menu");
     return true;
   } catch (e) {
     if (isThreadNotFound(e)) {

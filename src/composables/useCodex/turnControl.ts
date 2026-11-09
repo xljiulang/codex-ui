@@ -12,7 +12,6 @@ import type { UserInput } from "../../lib/types";
 import { upsertItem } from "./items";
 import {
   activeSessionTab,
-  applyResumedSettings,
   dropSessionTab,
   findSessionTabByThread,
 } from "./sessionState";
@@ -21,6 +20,7 @@ import { store } from "./store";
 import { isThreadNotFound } from "./threads";
 import { setToast, toastError } from "./toast";
 import { notifySessionError } from "./sessionNotify";
+import { resumeThreadAndReconcile } from "./resumeThread";
 import type { SessionTab } from "./types";
 
 /**
@@ -107,9 +107,7 @@ export async function startTurnForTab(
   // 后台历史会话同样按需恢复；新会话（thread/start 创建）已订阅无需恢复
   if (tab.resumedThreadId !== threadId) {
     try {
-      const res = await invoke("thread_resume", { params: { threadId } });
-      applyResumedSettings(tab, res);
-      tab.resumedThreadId = threadId;
+      await resumeThreadAndReconcile(tab, "send");
     } catch (e) {
       if (isThreadNotFound(e)) {
         dropSessionTab(tab);
@@ -171,11 +169,7 @@ export async function startTurn(prompt: string, attachments: UserInput[]) {
   // 用户真正发消息时才恢复（thread/start 新建的会话已订阅，无需恢复）。
   if (tab?.resumedThreadId !== threadId) {
     try {
-      const res = await invoke("thread_resume", { params: { threadId } });
-      if (tab) {
-        applyResumedSettings(tab, res);
-        tab.resumedThreadId = threadId;
-      }
+      if (tab) await resumeThreadAndReconcile(tab, "send");
     } catch (e) {
       if (isThreadNotFound(e)) {
         resetToNewSession();
