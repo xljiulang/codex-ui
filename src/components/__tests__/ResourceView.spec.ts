@@ -848,13 +848,16 @@ describe("ResourceView 文件树", () => {
     await flushPromises();
 
     expect(store.toast).not.toContain("该文件不是文本文件");
-    const tab = tabs.find(
-      (item): item is FileEditorTab =>
-        item.kind === TabKind.File && item.path === programCs.path,
-    );
+    let tab: FileEditorTab | undefined;
+    await vi.waitFor(() => {
+      tab = tabs.find(
+        (item): item is FileEditorTab =>
+          item.kind === TabKind.File && item.path === programCs.path,
+      );
+      expect(tab?.encoding).toBe("gbk");
+      expect(tab?.editorState?.doc.toString()).toBe("// 中文注释");
+    });
     expect(tab?.readOnly).toBe(false);
-    expect(tab?.encoding).toBe("gbk");
-    expect(tab?.editorState?.doc.toString()).toBe("// 中文注释");
     wrapper.unmount();
   });
 
