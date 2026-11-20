@@ -626,6 +626,7 @@ dependencies = [
  "aes",
  "axum",
  "base64 0.22.1",
+ "bytes",
  "chardetng",
  "chrono",
  "clipboard-win",
@@ -639,6 +640,7 @@ dependencies = [
  "md-5",
  "notify",
  "open",
+ "openai-compat",
  "portable-pty",
  "reqwest 0.12.28",
  "rfd",
@@ -2888,6 +2890,17 @@ checksum = "f9cfef937e9c486488c7e3d949ae31c0f1d06bdacd75b99c086cb35356e30408"
 dependencies = [
  "is-wsl",
  "libc",
+]
+
+[[package]]
+name = "openai-compat"
+version = "0.1.0"
+source = "git+https://github.com/xljiulang/openai-compat.git?rev=966283898c263b27bf4437e166bfc5e20f45d875#966283898c263b27bf4437e166bfc5e20f45d875"
+dependencies = [
+ "bytes",
+ "serde",
+ "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -6058,6 +6071,12 @@ dependencies = [
  "libc",
  "rustix",
 ]
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "xz2"

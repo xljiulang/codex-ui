@@ -17,8 +17,6 @@ export interface CompatProxyOptions {
   enabled: boolean;
   port: number;
   baseUrl: string;
-  /** 「回合收尾约束和助推」：空转收尾时自动续跑，默认开启 */
-  nudgeEnabled?: boolean;
 }
 
 /** 查询本地代理当前状态。 */
@@ -35,20 +33,17 @@ export async function applyCompatProxy(
   const { enabled } = options;
   const targetPort = options.port > 0 ? options.port : DEFAULT_PORT;
   const targetBaseUrl = options.baseUrl.trim();
-  const nudgeEnabled = options.nudgeEnabled ?? true;
   if (persist) {
     await saveSettings({
       compat_proxy_enabled: enabled,
       compat_proxy_port: targetPort,
       compat_proxy_base_url: targetBaseUrl,
-      compat_proxy_nudge_enabled: nudgeEnabled,
     });
   }
   return invoke<CompatProxyStatus>("compat_proxy_apply", {
     enabled,
     port: targetPort,
     baseUrl: targetBaseUrl,
-    nudgeEnabled,
   });
 }
 

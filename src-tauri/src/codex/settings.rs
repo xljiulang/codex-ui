@@ -33,9 +33,6 @@ pub struct AppSettings {
     /// 兼容代理转发上游 API 请求地址（默认空，必须填写后才能启动）
     #[serde(default = "default_compat_proxy_base_url")]
     pub compat_proxy_base_url: String,
-    /// 兼容代理「回合收尾约束和助推」（口嗨检测 + 自动续跑 + 首轮教学 + 标签剥离），默认开启
-    #[serde(default = "default_compat_proxy_nudge_enabled")]
-    pub compat_proxy_nudge_enabled: bool,
     /// codex 错误发 Windows 系统通知（窗口无前台焦点时），默认开启
     #[serde(default = "default_error_notify_enabled")]
     pub error_notify_enabled: bool,
@@ -51,10 +48,6 @@ fn default_compat_proxy_port() -> u16 {
 
 fn default_compat_proxy_base_url() -> String {
     crate::codex::compat_proxy::DEFAULT_COMPAT_BASE_URL.to_string()
-}
-
-fn default_compat_proxy_nudge_enabled() -> bool {
-    true
 }
 
 fn default_permission() -> String {
@@ -92,7 +85,6 @@ impl Default for AppSettings {
             compat_proxy_enabled: false,
             compat_proxy_port: default_compat_proxy_port(),
             compat_proxy_base_url: default_compat_proxy_base_url(),
-            compat_proxy_nudge_enabled: default_compat_proxy_nudge_enabled(),
             error_notify_enabled: default_error_notify_enabled(),
             interaction_notify_enabled: default_interaction_notify_enabled(),
         }
@@ -122,7 +114,6 @@ fn migrate_legacy_compat_proxy_settings(raw: &str) -> String {
         ("zen_proxy_enabled", "compat_proxy_enabled"),
         ("zen_proxy_port", "compat_proxy_port"),
         ("zen_proxy_base_url", "compat_proxy_base_url"),
-        ("zen_proxy_nudge_enabled", "compat_proxy_nudge_enabled"),
         (
             "zen_proxy_identity_enabled",
             "compat_proxy_identity_enabled",
@@ -131,6 +122,12 @@ fn migrate_legacy_compat_proxy_settings(raw: &str) -> String {
         if let Some(legacy) = obj.remove(old) {
             // 新键已存在时优先保留新值（丢弃旧值），两者都没有则直接搬过来
             obj.entry(new).or_insert(legacy);
+            changed = true;
+        }
+    }
+    // 「回合收尾约束和助推」已下线：新旧键一并丢弃，旧配置下次保存自然消失。
+    for retired in ["zen_proxy_nudge_enabled", "compat_proxy_nudge_enabled"] {
+        if obj.remove(retired).is_some() {
             changed = true;
         }
     }
@@ -446,8 +443,6 @@ mod tests {
             crate::codex::compat_proxy::DEFAULT_COMPAT_PROXY_PORT
         );
         assert!(s.compat_proxy_base_url.is_empty());
-        // 收尾助推缺失时默认开启
-        assert!(s.compat_proxy_nudge_enabled);
 
         // 自定义端口、地址与开关往返一致
         let s = AppSettings {
@@ -464,27 +459,6 @@ mod tests {
             loaded.compat_proxy_base_url,
             "https://custom.example.com/v1"
         );
-        assert!(loaded.compat_proxy_nudge_enabled);
-    }
-
-    #[test]
-    fn compat_proxy_nudge_defaults_true_and_roundtrips() {
-        let dir = TempDir::new().unwrap();
-        let p = settings_path(dir.path());
-        fs::write(
-            &p,
-            r#"{"codex_path":null,"sound_enabled":true,"enter_to_send":true,"followup_mode":"adjust","theme":"blue"}"#,
-        )
-        .unwrap();
-        let s = load(dir.path());
-        assert!(s.compat_proxy_nudge_enabled);
-
-        let s = AppSettings {
-            compat_proxy_nudge_enabled: false,
-            ..AppSettings::default()
-        };
-        save(dir.path(), &s).unwrap();
-        assert!(!load(dir.path()).compat_proxy_nudge_enabled);
     }
 
     /// 改名兼容：旧键 `zen_proxy_*` 仍能被读入，身份键只用于迁移后丢弃。
@@ -508,13 +482,13 @@ mod tests {
             s.compat_proxy_base_url, "https://legacy.example.com/v1",
             "旧键 base_url 应被读入"
         );
-        assert!(!s.compat_proxy_nudge_enabled, "旧键 nudge 应被读入");
 
         // 保存后写的是新键：文件里不再出现旧键
         save(dir.path(), &s).unwrap();
         let raw = fs::read_to_string(&p).unwrap();
         assert!(raw.contains("compat_proxy_enabled"), "{raw}");
         assert!(!raw.contains("zen_proxy_"), "不应再写出旧键：{raw}");
+        assert!(!raw.contains("nudge"), "已下线的助推键不应再写出：{raw}");
     }
 
     /// 改名兼容：新旧键同时存在时以**新键**为准（旧键被丢弃，不覆盖新值）。
@@ -537,7 +511,6 @@ mod tests {
         assert!(!s.compat_proxy_enabled);
         assert_eq!(s.compat_proxy_port, 20001);
         assert_eq!(s.compat_proxy_base_url, "https://new.example.com/v1");
-        assert!(s.compat_proxy_nudge_enabled);
     }
 
     /// 改名兼容：只写新键时正常读入（旧键缺失不影响）。
@@ -556,7 +529,6 @@ mod tests {
         assert!(s.compat_proxy_enabled);
         assert_eq!(s.compat_proxy_port, 19292);
         assert_eq!(s.compat_proxy_base_url, "https://only-new.example.com/v1");
-        assert!(s.compat_proxy_nudge_enabled);
     }
 
     #[test]

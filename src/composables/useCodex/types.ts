@@ -21,7 +21,6 @@ export const defaultSettings = (): AppSettings => ({
   compat_proxy_enabled: false,
   compat_proxy_port: 18080,
   compat_proxy_base_url: "",
-  compat_proxy_nudge_enabled: true,
   error_notify_enabled: true,
   interaction_notify_enabled: true,
 });

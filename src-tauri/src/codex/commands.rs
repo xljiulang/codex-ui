@@ -106,16 +106,11 @@ pub async fn compat_proxy_apply(
     enabled: bool,
     port: Option<u16>,
     base_url: Option<String>,
-    nudge_enabled: Option<bool>,
 ) -> Result<compat_proxy::CompatProxyStatus, String> {
     let current = server.compat_proxy_status().await;
     let port = port.unwrap_or(current.port);
     let base_url = base_url.unwrap_or_default();
-    // 收尾助推缺省开启（与设置项默认值一致）
-    let nudge_enabled = nudge_enabled.unwrap_or(true);
-    Ok(server
-        .apply_compat_proxy(enabled, port, base_url, nudge_enabled)
-        .await)
+    Ok(server.apply_compat_proxy(enabled, port, base_url).await)
 }
 
 /// 查询兼容代理当前状态。

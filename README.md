@@ -415,52 +415,18 @@
 ### 兼容代理
 
 - **兼容代理（设置 → 兼容代理）**：在 `127.0.0.1` 开放 OpenAI Responses 端点，把 Responses 请求翻译为 Chat Completions，再把 JSON/SSE 响应回译给 codex。上游可以是任意 OpenAI 兼容服务；新安装的 base_url 默认为空，必须手动填写后才能启动。
-- **协议自动判定**：默认先走 Chat 翻译；上游以 `ModelProtocolUnsupported` / `does not support this protocol` 拒绝后，自动改走 Responses 直通并重试一次，学到的模型协议在本次代理进程内粘滞。其它 4xx、5xx 不会触发协议切换。
+- **翻译由 `openai-compat` 承担**：协议转换全部调用独立 crate [openai-compat](https://github.com/xljiulang/openai-compat)（固定 git rev）；宿主只保留 HTTP 入口、转发、诊断日志与「可选字段被上游指名拒绝时摘掉重试一次」。`/responses` **固定**翻译成上游 `chat/completions`，不再有 Responses 直通与模型协议自动判定——**上游必须是 Chat Completions 兼容服务**。
+- **翻译范围**：消息/角色、custom 与 namespace 工具、图片内容、压缩回合、usage 映射、截断语义与畸形工具调用保护都由该 crate 负责。设置页说明为「本代理只做协议转换，不包含第三方客户端身份仿真与免费层专用兼容」。
 - **入口与透传**：翻译入口是上游 base_url 路径加 `/responses`；其余路径/方法只替换 scheme/host/port，保留入站 path、query、method、body 和普通请求头，剔逐跳头、`Host`、`Content-Length`，非 2xx 原样返回。上游末尾 `/` 会在比较和派生路径时归一化。
-- **通用能力**：保留 custom/namespace 工具转换、历史工具配对修复、图片内容、reasoning_content 兼容重试、usage 映射、截断语义和 Responses 直通时的 custom 工具双向转换。兼容代理不再生成固定 User-Agent、OpenCode 识别头、会话映射或免费层请求体补丁。
-- **收尾助推**：设置页只保留「回合收尾约束和助推」开关；关闭后代理只做协议翻译和标签直通，不注入契约、不续跑、不剥离标签。详细行为见下方「口嗨检测与自动续跑」。
-- **配置迁移**：旧 OpenCode 默认地址（`/inference/openai/v1`、旧 `/inference/v1`、更早 `/zen/v1`）与默认开启的客户端身份一起出现时，读取配置会一次性清空 base_url 并关闭兼容代理；自定义上游地址保持不变。已移除的 `compat_proxy_identity_enabled` 字段会在后续保存时从文件中消失。
+- **上游兼容降级**：`reasoning_effort` / `parallel_tool_calls` / `prompt_cache_key` / `service_tier` / `tool_choice` 被上游 4xx 指名拒绝时自动摘掉该字段重发（一次转发最多 3 次上游尝试）。`reasoning_content` 不做额外剥除或学习切换，按 crate 默认随历史回传；`stream_options` 也不再注入，流式用量取决于上游是否主动下发 usage。
+- **配置迁移**：旧 OpenCode 默认地址（`/inference/openai/v1`、旧 `/inference/v1`、更早 `/zen/v1`）与默认开启的客户端身份一起出现时，读取配置会一次性清空 base_url 并关闭兼容代理；自定义上游地址保持不变。已移除的 `compat_proxy_identity_enabled` 与已下线的 `compat_proxy_nudge_enabled`（含旧键 `zen_proxy_nudge_enabled`）都会在读取配置时丢弃，后续保存自然从文件中消失。
 - **OpenCode 用户**：codex-ui 不再模拟 OpenCode 客户端，也不承诺通过 OpenCode Console 的免费层校验。请改接独立项目 `D:\github\opencode-proxy`。该项目保存了 OpenCode UA、org/project/session 身份、TLS 指纹和门禁历史；org ID 自动导入、服务启动与发布仍是后续工作。
-- **构建**：兼容代理使用通用 `reqwest` 传输，不再引入 `wreq`、BoringSSL、NASM 或 libclang 构建前置，GitHub Actions 和本地构建脚本也不再准备这些工具。
-#### 兼容代理：口嗨检测与自动续跑
-
-- **兼容代理的口嗨检测与自动续跑**：部分弱模型常以「接下来我会…/Now update the test …」这类承诺句结束回合、却一次工具都没调用，codex 于是把回合当完成收尾，表现为 agent loop 提前退出。
-- 代理在**流式翻译路径**里补了一道终局检查：当一个上游响应以「**纯文本 + 零工具调用 + `finish_reason=stop`**」结束时（正是 codex 会就此收尾的那一刻），按「请求来源 + 协作模式」分流处理。
-- **默认模式：判定搬进原对话，只认模型自己回的 `<zen_task_completed>` 标签**（不再发送独立的后台判定请求，避免额外上游往返和模型判定漂移）：
-  代理把提醒作为**合成 user 消息**追加到发给上游的历史里（历史尾部先补一条本轮助手文本，再补提醒），并**再打一次上游，把第二轮的事件续在同一个 SSE 流**上——工具调用照常下发给 codex，`response.completed` 只发一次，对 codex 与应用完全透明，注入的提醒**不会进入 codex 记录**（聊天里看不到任何伪造消息）。
-  提醒是**两条路径强收尾**（编号给出，模型只需二选一）：① **仍有可执行的剩余工作** → **必须实际调用工具完成剩余工作**，不得用文字描述、计划或承诺代替工具调用，也不得直接甩出完成标签逃避执行；② **任务已结束、无需继续或无法继续**（已完成 / 无需改动 / 用户已放弃 / 确实做不下去）→ 不复述上一条回复正文、不重复此前已执行过的工具操作（例如已 git commit/push 的，不得再次提交/推送），**整轮只回一行 `<zen_task_completed>已完成</zen_task_completed>`**（标签里只写这四种短词之一；标签外不得有任何其他字符——收尾轮再补正文只会是噪音，上一轮正文已经展示过）。
-  终局文本出现该标签（大小写不敏感 + 前缀匹配，缺闭合标签同样命中；**不解析载荷**）即视为任务已终结、直接收尾（`nudge_skipped 原因=task_completed 模式=default`），不再注入、不触发后续 pass。
-  **命名与结构不变量**：自研标签统一 `zen_` 前缀——本标签固定 `<zen_task_completed>`，计划模式的两个出口是 `<zen_plan_cancelled>` / `<zen_plan_unachievable>`；`<proposed_plan>` 是唯一例外（codex 侧约定，改名后 codex 不再生成计划条目）。必须成对闭合、独占一行、不换行、一整轮最多一个、不放进代码块、不改写标签。**「标签外不得有任何其他字符」只在催办提醒里**：催办轮上一轮正文已经展示过，收尾就该只有这一行标签；首轮教学契约不写这一条（否则会把模型的结论正文一起禁掉），只要求**「结论正文写在标签之前，标签那一行不得再有任何其他字符」**。**载荷是固定短词**（已完成／无需改动／已放弃／做不下去；计划模式出口分别是已放弃／无法计划），只用于日志阅读，不参与剥离、也不供分桶。**这三个标签会被代理按结构剥离**（见下条），所以聊天与 codex 会话历史里都看不到它们。**旧的无前缀写法（`<task_completed>` / `<cancelled_plan>` / `<unachievable_plan>`）一律不再被识别**（改名当轮若命中旧写法不会被当结束，模型会被催办一次、按新标签自愈）。
-  **行为收紧（有意）**：默认模式下「给出方案 / 等你确认」不再被算作完成——模型要么动手调工具，要么把「已给方案、等你确认」写进标签自己宣告结束。
-- **计划模式**下**连判定都不发，本轮怎么收尾完全由代码判据给出**（模式怎么判定见下面四条）：
-  - 终局文本含 `<proposed_plan>` → 视为计划已交付、直接收尾（`nudge_skipped 原因=plan_output 模式=plan`）；
-  - 终局文本含 **`<zen_plan_cancelled>已放弃</zen_plan_cancelled>`**（用户中途放弃计划的约定标签，提示词里教给模型；标签里只写「已放弃」）→ 视为计划话题已终结、直接收尾（`nudge_skipped 原因=plan_cancelled 模式=plan`）——不再催它给一份已被放弃的方案，**也不生成计划条目、不弹「计划已就绪」**；标签本身会被剥离，聊天里只剩模型那句结论。判定与计划标签同口径（大小写不敏感 + 前缀匹配），计划标签优先；
-  - 终局文本含 **`<zen_plan_unachievable>无法计划</zen_plan_unachievable>`**（问题本身无法或无需产出实现计划的约定标签，如「1+1=？」这类事实问题、纯查询或闲聊，提示词里教给模型；标签里只写「无法计划」）→ 视为计划话题已终结、直接收尾（`nudge_skipped 原因=plan_unachievable 模式=plan`）——不再逼它在计划模式里强行给一份实现方案，也不生成计划条目、不弹「计划已就绪」。判定与别的计划标签同口径（大小写不敏感 + 前缀匹配）。
-  - 三者都没有 → 视为未交付，注入**计划专用提醒**并续跑，同样受单请求催办次数上限约束——不会再注入「必须动手」逼模型在计划模式里改代码。
-    提醒是**排除式三选一**：先让模型判断「用户已放弃」（`<zen_plan_cancelled>`）与「问题无法/无需产出实现计划」（`<zen_plan_unachievable>`）两种不需要给方案的情况是否成立，都不成立才**必须**把完整方案写进 **`<proposed_plan>` / `</proposed_plan>` 骨架**（`# 计划标题` + 步骤项，并要求标签原样保留、成对闭合、各自独占一行、不换行、本轮最多只写一个、不要放进代码块、不要改写标签）；即便结论是「无需改动、保持现状或原计划已认可」，也要把该结论（或重申原计划）写进结构里收尾——那是评估结论、不是「无法/无需计划」。弱模型常把计划写成普通 Markdown，而 codex 只在终局文本出现该包裹时才生成计划条目（应用里才有「计划已就绪」），骨架式提醒能显著提高交付率。
-- **首轮教学（两种模式都有）**：代理在首次转发之前，把**契约**追加到入站 Responses 请求的 `instructions` 末尾（原提示词逐字保留、契约在末尾，对上游 prompt cache 友好；只改 `instructions`、不动 `input`，所以协作模式判据与 `模式来源` 不受影响）。该字段随后在翻译成 Chat Completions 请求时成为 `messages` 里的那条 system 消息——上游本身没有 `instructions` 字段，契约正是靠这一步才到达模型，让模型第一轮就按约定收尾：
-  - 默认模式：`【回合收尾约定】…任务已全部完成就把结论写在正文里，然后用一行 <zen_task_completed>已完成</zen_task_completed> 收尾——标签里只写这四个词之一：已完成／无需改动／已放弃／做不下去，不要写别的说明；标签必须成对闭合、独占一行、不换行；本轮最多一个；不得放入代码块；不得改写标签；标签那一行不得再有任何其他字符（结论正文写在标签之前）。还有没做完的工作必须实际调用工具继续做，不要只写「接下来我会…」这类承诺；不要重复执行更早回合已经用工具做过的操作。`
-  - 计划模式：只前置两个**出口标签**（`<zen_plan_cancelled>` / `<zen_plan_unachievable>`）并写清结构不变量（成对闭合、独占一行、不换行、本轮最多一个、不得放入代码块、不得改写标签、标签那一行不得再有任何其他字符）与边界（「无需改动、保持现状、原计划已认可」属于评估结论、要走 `<proposed_plan>`、不算 unachievable）；**不前置**「必须给完整方案」——计划模式的正常形态是 chat your way，强制口径留在催办提醒里，免得把中间闲聊回合逼出假方案。
-  - 门槛与催办同源：**流式 + 请求声明了工具 + 非会话标题线程**才注入（非流式没有催办路径可消费；压缩/摘要类后台请求通常不带工具；标题线程只产出标题）。
-  - 收益与代价：守约定的模型首轮就带回标签 → 常规回合**零额外上游往返**（此前每条「纯文本 + 零工具」回复都要多打一轮换标签）；代价是每个合格请求多约 190~200 字提示词。标签本身不出现在聊天里（被剥离），载荷也压成一个短词。
-  - 催办提醒里的 **N 选一原样保留**（默认二选一、计划排除式三选一），作为「模型不吃首轮教学」时的第二道。
-- **标签剥离（不污染 codex 会话）**：`<zen_task_completed>` / `<zen_plan_cancelled>` / `<zen_plan_unachievable>` 在代理层按**结构**剪掉——「开标签前缀 → 闭标签」，**载荷写什么、写多长、是不是固定短词都不参与匹配**（模型不守约定照删）；`<proposed_plan>`、推理摘要、代理自己发出的教学与提醒都不剥离。实现要点：`TextTrack` 并存原始文本（判据、续跑轮回显、字数统计用）与可见文本（真正下发给 codex），流式增量与 `output_text.done` / `content_part.done` / `output_item.done` 三处终局都用可见文本；半个标签跨分片由 holdback 压住，标签独占一行时连行尾换行一起删，未闭合的标签丢到结尾（与「缺闭合标签也命中」的判据一致），弱模型写错闭标签也容错闭合。非流式翻译路径做同样的一次性剥离。**被删掉的载荷只能从日志回看**：`nudge_skipped 标签内容=`（截断 60 字）。
-- **模式判定优先取协议登记表**：`CodexServer` 把 `turn/start` / `thread/settings/update` 参数与 `thread/settings/updated` 通知里的 `collaborationMode.mode` 登记成「线程 id → 模式」，代理用入站请求头 `session-id`（= codex 线程 id，`ses_` 前缀自动剥离）查表——命中即**完全不做关键词扫描**，`模式` 一栏的 `模式来源=registry` 说明来自登记表；查不到（其它客户端、子代理线程等）才退回关键词判据，且判据取**最后一个**协作模式块的标题行（`模式来源=heuristic`）。登记表只存内存、上限 1024 条（超出整体清空，模式每轮 `turn/start` 都会重新登记）。
-- 关键词兜底判据（`模式来源=heuristic`）从协作模式块标签 `<collaboration_mode>` 之后取**第一个非空行**（codex 0.154 是 `# Plan Mode (Conversational)`，旧版 `# Collaboration Mode: Plan` 仍兼容），且**只认标题行**：默认模式文案的标题是 `# Collaboration Mode: Default`，正文第一句却写着「… for other modes (**e.g. Plan mode**) are no longer active.」——按子串匹配会把默认模式误判成计划模式（默认模式的正常编码回合就会被注入「请给出计划」）。
-- 为什么必须以最后一块为准：codex 会把**历次**协作模式块都留在请求历史里，切回默认模式后历史里仍有旧的 `<collaboration_mode># Plan Mode…</collaboration_mode>`——按「任一命中即计划模式」必然误判（实测某线程 codex 侧记为 `collaboration_mode_kind=default` 的回合，代理仍按 plan 分流并注入「请给出计划」）。
-- **会话标题生成请求**（应用 `autoTitleThread` 的后台临时线程，末条 user 文本以固定前缀「给下面用户消息生成一个不超过 30 字的中文会话标题」开头）**整轮放行**：不催办、不注入（`nudge_skipped 原因=title_task`）——标题必然「纯文本 + 零工具调用」结束，注入只会白花一轮上游。
-- 边界与开关：**单次入站请求最多注入 4 次续跑提醒**（= 最多 5 次上游调用；`NUDGE_MAX_INJECTIONS` 是唯一旋钮，原来的「同一会话连续 2 次 / 10 分钟窗口」跨请求计数与「最多 4 个 pass」兜底都已删除，因为循环内每次迭代要么收尾要么注入，两者本就等价）；跨请求**不再有任何静默期**——每个「纯文本 + 零工具 + 无收尾标签」的终局都会被催。请求里没有声明任何工具时既不催办也不注入契约；**错误/失败路径、历史净化与工具翻译逻辑均不受影响**。
-- 诊断日志（**nudge 家族的键名是中文、值保留英文 token**，事件名保留英文便于 grep）：`compat_proxy.request` 的 `模式=plan|default`、`模式来源=registry|heuristic`（本次识别出的协作模式及其来源，排查「默认模式被注入计划提醒」或「默认模式被当成计划模式」先看这两格）与 **`首轮教学=off|default|plan`**（本次是否注入首轮教学契约；`instructions_chars` 记的是**注入后**实际发给上游的长度，便于对照体积变化）、
-  `compat_proxy.nudge_injected`（`会话`／`轮次`／`本请求催办次数=1/4`／`模式`／`助手字数`／`说明`）、
-  `compat_proxy.nudge_skipped`（`原因`：task_completed／plan_output／plan_cancelled／plan_unachievable／title_task／上游错误/状态码/转发失败，另带 `轮次`／`模式`／可选 `状态`、`详情` 与中文 `说明`；三个标签短路分支还带 **`标签内容=`**——标签已被剥离，这里是回看模型结论的唯一入口）、
-  `compat_proxy.nudge_limited`（`原因=max_injections` + `轮次`／`模式`／`说明`）；收尾摘要多一列 `stripped_chars`（原始 − 可见，= 被剥离的标签字符数）；内容级诊断另开请求记录（call_id 带 `-nudge<n>` 后缀，原来的 `-judge<n>` 已随看门狗删除）。
-- 未覆盖：不检测「调用过工具但没做对」的情况，也不回溯历史回合；判定完全在注入的那一轮对话里完成，因此不再有「判定期间静默 60 秒」的等待（原看门狗的超时与解析路径已整体删除）。模式登记表不持久化，应用重启后第一个回合由 `turn/start` 重新登记。
-
+- **构建**：兼容代理使用通用 `reqwest` 传输，另引入独立 crate `openai-compat`（固定 git rev）；不再引入 `wreq`、BoringSSL、NASM 或 libclang 构建前置，GitHub Actions 和本地构建脚本也不再准备这些工具。
 #### 兼容代理：指标口径
 
 - **兼容代理的指标口径**：上游 usage 里的 `cache_write_tokens` 在 OpenAI 兼容端点上恒为 0（上游明确上报该字段，属正常；有效指标是「缓存读取」与「输入缓存命中率」）；
 - 「推理输出 / 思考过程」取决于 codex 是否请求推理——把该提供方的 `model_reasoning_effort` 设为非 `none`、`model_reasoning_summary` 设为 `auto`；
-- 再用 `compat_proxy.request` 的 `reasoning_effort` 与 `compat_proxy.stream_summary` 的 `delta_keys` 核对（前者是 codex 请求的档位，后者是上游实际下发的推理字段）。
+- 再用 `compat_proxy.request` 的 `reasoning_effort` 与 `compat_proxy.stream_summary` 的 `reasoning_chars` / `text_chars` / `call_count` 核对（前者是 codex 请求的档位，后三者是上游实际下发的推理字数、正文与工具调用数）。
 
 #### 兼容代理：模型报「工具 update_plan 不可用」（codex 侧问题，已核实）
 
@@ -496,10 +462,9 @@ $env:CODEXUI_COMPAT_TRACE='1'; .\build-dev.bat     # 或先设置系统环境变
 
 - **摘要字段**：`call_id` / `attempt` / `model` / `stream` / `upstream_url` /
   `authorization=present|absent`（**从不落盘 API Key**）/ `message_count` / `tool_count` /
-  `dropped_fields` / `reasoning_rc` / `elapsed_ms` / `upstream_status` / `finish_reason` /
-  `text_chars` / `reasoning_chars` / `call_count` / `failed` / `usage` / `delta_keys` /
-  `suspicious` / `translated_terminal_event`（发回 codex 的 `response.completed|failed|incomplete` 原文）；
-- 流未收尾就被中断时摘要记 `ended=dropped_without_finish`。
+  `dropped_fields` / `elapsed_ms` / `upstream_status` / `finish_reason` /
+  `text_chars` / `reasoning_chars` / `call_count` / `failed` / `usage` / `suspicious`；
+- 翻译失败的尝试另记 `failure_code` / `failure_detail`（上游随流 `error` 或连接中断）。
 - **可疑结束标记** `suspicious`（命中多项逗号连接，无标记为 `-`）：
   - `stop_without_output`（`finish_reason=stop` 且无文本/推理/工具调用——最贴近「任务未完成就结束」）；
   - `stop_without_tool_call`（只输出文本、没有工具调用）；

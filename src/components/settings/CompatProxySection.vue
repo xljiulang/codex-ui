@@ -24,20 +24,15 @@ const portInput = ref<string>(
 );
 /** API 请求地址输入（本地缓冲，保存时写回；空值不能启动代理） */
 const apiUrlInput = ref<string>(store.settings.compat_proxy_base_url ?? "");
-/** 回合收尾约束和助推（本地缓冲，保存时写回；缺省开启） */
-const nudgeEnabled = ref<boolean>(
-  store.settings.compat_proxy_nudge_enabled ?? true,
-);
 /** 输入校验错误信息 */
 const portError = ref<string>("");
 
-/** 本次要应用的选项（端口 / 上游 / 收尾助推的当前缓冲值） */
+/** 本次要应用的选项（端口 / 上游的当前缓冲值） */
 function currentOptions(enabled: boolean, port: number) {
   return {
     enabled,
     port,
     baseUrl: apiUrlInput.value.trim(),
-    nudgeEnabled: nudgeEnabled.value,
   };
 }
 
@@ -133,10 +128,9 @@ onBeforeUnmount(refresh);
   >
     <h2 class="settings-section-title">兼容代理</h2>
     <p class="settings-section-desc">
-      本地开放 Responses API 端点，翻译为 Chat Completions 后转发到任意 OpenAI
-      兼容上游；仅支持 Responses
-      协议的上游按原协议直接转发，此时回合助推等翻译能力不适用。本代理只提供通用协议转换，
-      不包含第三方客户端身份仿真与免费层专用兼容
+      本地开放 Responses API 端点，一律翻译为 Chat Completions 后转发到任意
+      OpenAI
+      兼容上游。本代理只做协议转换，不包含第三方客户端身份仿真与免费层专用兼容
     </p>
     <div class="model-config-card">
       <div class="model-config-card-head">
@@ -210,19 +204,6 @@ onBeforeUnmount(refresh);
             @input="apiUrlInput = ($event.target as HTMLInputElement).value"
           />
         </div>
-
-        <div class="setting-row">
-          <div class="checkbox-row compat-proxy-checkbox-row">
-            <input
-              id="compat-proxy-nudge"
-              v-model="nudgeEnabled"
-              type="checkbox"
-            />
-            <label for="compat-proxy-nudge">
-              回合收尾约束和助推（模型空转收尾时自动续跑）
-            </label>
-          </div>
-        </div>
       </div>
 
       <div class="compat-proxy-actions">
@@ -292,31 +273,6 @@ onBeforeUnmount(refresh);
   width: 100%;
   height: var(--ctrl-h-md);
   padding: var(--space-2) var(--space-4);
-}
-/* 行为开关行：复选框在左、说明在后（复用全局 `.checkbox-row`，毛玻璃态自动跟上）；
-   文案会换行，因此复选框与首行对齐而不是整行居中 */
-.compat-proxy-checkbox-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-/* 抵消全局 `.setting-row label` 的 block/600 字重/--text-dim 与下边距 */
-.compat-proxy-checkbox-row label {
-  margin-bottom: 0;
-  font-size: var(--font-md);
-  font-weight: 400;
-  line-height: 1.5;
-  color: var(--text);
-  user-select: text;
-}
-/* 18px 行高对 16px 方框补 1px，使方框与文字首行垂直居中对齐 */
-.compat-proxy-checkbox-row input[type="checkbox"] {
-  accent-color: var(--accent);
-  width: 16px;
-  height: 16px;
-  margin: 1px 0 0;
-  flex-shrink: 0;
-  cursor: pointer;
 }
 .compat-proxy-actions {
   display: flex;

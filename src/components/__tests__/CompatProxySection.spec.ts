@@ -60,7 +60,7 @@ describe("CompatProxySection", () => {
     );
     expect(wrapper.text()).toContain("Responses");
     expect(wrapper.text()).toContain("OpenAI 兼容上游");
-    expect(wrapper.text()).toContain("通用协议转换");
+    expect(wrapper.text()).toContain("只做协议转换");
   });
 
   it("不再展示客户端身份开关或旧文档链接", () => {
@@ -141,44 +141,19 @@ describe("CompatProxySection", () => {
     expect(labels).not.toContain("转发目标地址");
   });
 
-  it("收尾助推是唯一行为开关且默认勾选", () => {
+  it("行为开关已下线：不再有收尾助推复选框", () => {
     const wrapper = mountSection();
-    const texts = wrapper
-      .findAll(".compat-proxy-checkbox-row label")
-      .map((l) => l.text());
-    expect(texts).toHaveLength(1);
-    expect(texts[0]).toContain("回合收尾约束和助推");
-    expect(texts[0]).toContain("模型空转收尾时自动续跑");
-    const boxes = wrapper.findAll(".compat-proxy-checkbox-row input");
-    expect(boxes).toHaveLength(1);
-    for (const box of boxes) {
-      expect((box.element as HTMLInputElement).checked).toBe(true);
-    }
+    expect(wrapper.find(".compat-proxy-checkbox-row").exists()).toBe(false);
+    expect(wrapper.find("#compat-proxy-nudge").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("回合收尾约束和助推");
+    expect(wrapper.text()).not.toContain("模型空转收尾时自动续跑");
   });
 
-  it("行为开关使用左侧复选框", () => {
-    const wrapper = mountSection();
-    const rows = wrapper.findAll(".compat-proxy-checkbox-row");
-    expect(rows).toHaveLength(1);
-    for (const row of rows) {
-      const input = row.find("input[type='checkbox']");
-      expect(input.exists()).toBe(true);
-      // 复选框在左：它是行内第一个子节点，label 紧随其后
-      expect(row.element.firstElementChild).toBe(input.element);
-      expect(input.element.nextElementSibling?.tagName).toBe("LABEL");
-      // 行内不再有 switch 药丸
-      expect(row.find(".switch").exists()).toBe(false);
-      expect(row.find(".switch-track").exists()).toBe(false);
-    }
-  });
-
-  it("保存时提交地址与收尾助推值", async () => {
+  it("保存时只提交端口与地址", async () => {
     const wrapper = mountSection();
     await wrapper
       .find(".compat-proxy-url-input")
       .setValue("https://custom.example.com/v1");
-    const boxes = wrapper.findAll(".compat-proxy-checkbox-row input");
-    await boxes[0].setValue(false);
     const btn = wrapper
       .findAll("button")
       .find((b) => b.text().includes("保存"));
@@ -188,7 +163,6 @@ describe("CompatProxySection", () => {
         enabled: false,
         port: 18080,
         baseUrl: "https://custom.example.com/v1",
-        nudgeEnabled: false,
       },
       true,
     );
@@ -232,7 +206,6 @@ describe("CompatProxySection", () => {
       enabled: true,
       port: 18080,
       baseUrl: "https://api.example.com/v1",
-      nudgeEnabled: true,
     });
   });
 
@@ -248,7 +221,6 @@ describe("CompatProxySection", () => {
       enabled: false,
       port: 18080,
       baseUrl: "",
-      nudgeEnabled: true,
     });
   });
 
@@ -267,7 +239,6 @@ describe("CompatProxySection", () => {
         enabled: false,
         port: 19090,
         baseUrl: "https://custom.example.com/v1",
-        nudgeEnabled: true,
       },
       true,
     );
