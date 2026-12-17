@@ -72,7 +72,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 futures-util = "0.3"
 rusqlite = { version = "0.40", features = ["bundled"] }
 bytes = "1"
-openai-compat = { git = "https://github.com/xljiulang/openai-compat.git", rev = "966283898c263b27bf4437e166bfc5e20f45d875" }
+openai-compat = { git = "https://github.com/xljiulang/openai-compat.git", tag = "v0.3.0" }
 
 [dev-dependencies]
 tempfile = "3"

@@ -521,6 +521,38 @@ async fn spawn_mock_zen_sse(chunks: Vec<String>) -> String {
     format!("http://{addr}")
 }
 
+/// 同上，但记录发往上游的 chat/completions 请求体。
+async fn spawn_mock_zen_sse_recording(
+    chunks: Vec<String>,
+    rec: Arc<AsyncMutex<Option<Value>>>,
+) -> String {
+    let app = Router::new().route(
+        "/chat/completions",
+        axum::routing::post(move |Json(body): Json<Value>| {
+            let chunks = chunks.clone();
+            let rec = rec.clone();
+            async move {
+                *rec.lock().await = Some(body);
+                let stream = futures_util::stream::iter(
+                    chunks
+                        .into_iter()
+                        .map(|chunk| Ok::<_, std::io::Error>(axum::body::Bytes::from(chunk))),
+                );
+                axum::response::Response::builder()
+                    .header(header::CONTENT_TYPE, "text/event-stream")
+                    .body(Body::from_stream(stream))
+                    .unwrap()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
 /// SSE `data:` 行。
 fn sse(payload: Value) -> String {
     format!("data: {payload}\n\n")
@@ -576,6 +608,40 @@ async fn stream_text_chunks_produce_responses_events() {
     assert!(out.contains("你好，世界"), "{out}");
     assert!(out.contains("event: response.completed"), "{out}");
     assert!(!out.contains("event: response.failed"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_request_does_not_inject_stream_options_by_default() {
+    let rec: Arc<AsyncMutex<Option<Value>>> = Arc::new(AsyncMutex::new(None));
+    let upstream = spawn_mock_zen_sse_recording(sse_text_reply("ok"), rec.clone()).await;
+    let req = json!({ "model": "m", "input": "hi", "stream": true });
+    let _ = run_stream_probe(&upstream, req, TraceSink::disabled()).await;
+
+    let body = rec.lock().await.clone().expect("mock 应已收到请求");
+    assert!(
+        body.get("stream_options").is_none(),
+        "宿主显式关闭后不应自动注入 stream_options：{body}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_request_preserves_explicit_stream_options() {
+    let rec: Arc<AsyncMutex<Option<Value>>> = Arc::new(AsyncMutex::new(None));
+    let upstream = spawn_mock_zen_sse_recording(sse_text_reply("ok"), rec.clone()).await;
+    let req = json!({
+        "model": "m",
+        "input": "hi",
+        "stream": true,
+        "stream_options": { "include_usage": false }
+    });
+    let _ = run_stream_probe(&upstream, req, TraceSink::disabled()).await;
+
+    let body = rec.lock().await.clone().expect("mock 应已收到请求");
+    assert_eq!(
+        body["stream_options"],
+        json!({ "include_usage": false }),
+        "下游显式传入的 stream_options 应原样透传"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -747,6 +813,11 @@ async fn stream_error_payload_fails_the_turn() {
     let req = json!({ "model": "m", "input": "hi", "stream": true });
     let out = run_stream_probe(&upstream, req, TraceSink::disabled()).await;
     assert!(out.contains("event: response.failed"), "{out}");
+    assert_eq!(
+        out.matches("event: response.failed").count(),
+        1,
+        "失败收尾事件应只发一次：{out}"
+    );
     assert!(!out.contains("event: response.completed"), "{out}");
 }
 

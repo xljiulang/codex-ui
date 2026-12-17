@@ -531,6 +531,12 @@ fn optional_fields(req: &Value) -> Vec<OptionalField> {
     out
 }
 
+/// 兼容代理的翻译选项：保留库默认的 system 消息整理，同时关闭
+/// `stream_options.include_usage` 自动注入，避免上游因不认识该字段而拒绝请求。
+fn translation_options() -> TranslationOptions {
+    TranslationOptions::default().with_inject_stream_options(false)
+}
+
 /// `tool_choice` 里出现（可被上游指认拒绝）时返回原值，供降级重试摘除。
 fn tool_choice_needles(choice: Option<&Value>) -> Option<Value> {
     let choice = choice.filter(|v| !v.is_null())?;
@@ -628,7 +634,7 @@ async fn forward(
     let mut attempt_no = 0usize;
     loop {
         attempt_no += 1;
-        let prepared = prepare_responses(req, want_stream, TranslationOptions::default())
+        let prepared = prepare_responses(req, want_stream, translation_options())
             .map_err(|e| (StatusCode::BAD_REQUEST, format!("请求翻译失败：{e}")))?;
         if !prepared.ignored().is_empty() || !prepared.unsupported().is_empty() {
             log_at(
@@ -642,7 +648,7 @@ async fn forward(
             );
         }
         let shape = prepared.shape().clone();
-        let mut body = prepared.chat;
+        let mut body = prepared.into_chat();
         for field in optional.iter() {
             if dropped.contains(&field.key) {
                 // 库可能自己带上了同名字段（如 `reasoning.effort` → `reasoning_effort`），

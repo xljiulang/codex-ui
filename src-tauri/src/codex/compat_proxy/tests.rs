@@ -97,6 +97,19 @@ fn optional_fields_map_reasoning_and_passthrough_fields() {
 }
 
 #[test]
+fn translation_options_disable_stream_injection_and_keep_system_normalization() {
+    let options = translation_options();
+    assert!(
+        !options.inject_stream_options(),
+        "不得重新引入 stream_options.include_usage 自动注入"
+    );
+    assert!(
+        options.normalize_system_messages(),
+        "system 消息整理应沿用库默认策略"
+    );
+}
+
+#[test]
 fn tool_choice_falls_back_only_for_object_choices() {
     assert_eq!(
         tool_choice_needles(Some(&json!({ "type": "custom", "name": "apply_patch" }))),

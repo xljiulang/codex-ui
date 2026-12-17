@@ -415,13 +415,13 @@
 ### 兼容代理
 
 - **兼容代理（设置 → 兼容代理）**：在 `127.0.0.1` 开放 OpenAI Responses 端点，把 Responses 请求翻译为 Chat Completions，再把 JSON/SSE 响应回译给 codex。上游可以是任意 OpenAI 兼容服务；新安装的 base_url 默认为空，必须手动填写后才能启动。
-- **翻译由 `openai-compat` 承担**：协议转换全部调用独立 crate [openai-compat](https://github.com/xljiulang/openai-compat)（固定 git rev）；宿主只保留 HTTP 入口、转发、诊断日志与「可选字段被上游指名拒绝时摘掉重试一次」。`/responses` **固定**翻译成上游 `chat/completions`，不再有 Responses 直通与模型协议自动判定——**上游必须是 Chat Completions 兼容服务**。
+- **翻译由 `openai-compat` 承担**：协议转换全部调用独立 crate [openai-compat](https://github.com/xljiulang/openai-compat)（tag `v0.3.0`，`Cargo.lock` 固定对应提交）；宿主只保留 HTTP 入口、转发、诊断日志与「可选字段被上游指名拒绝时摘掉重试一次」。`/responses` **固定**翻译成上游 `chat/completions`，不再有 Responses 直通与模型协议自动判定——**上游必须是 Chat Completions 兼容服务**。
 - **翻译范围**：消息/角色、custom 与 namespace 工具、图片内容、压缩回合、usage 映射、截断语义与畸形工具调用保护都由该 crate 负责。设置页说明为「本代理只做协议转换，不包含第三方客户端身份仿真与免费层专用兼容」。
 - **入口与透传**：翻译入口是上游 base_url 路径加 `/responses`；其余路径/方法只替换 scheme/host/port，保留入站 path、query、method、body 和普通请求头，剔逐跳头、`Host`、`Content-Length`，非 2xx 原样返回。上游末尾 `/` 会在比较和派生路径时归一化。
-- **上游兼容降级**：`reasoning_effort` / `parallel_tool_calls` / `prompt_cache_key` / `service_tier` / `tool_choice` 被上游 4xx 指名拒绝时自动摘掉该字段重发（一次转发最多 3 次上游尝试）。`reasoning_content` 不做额外剥除或学习切换，按 crate 默认随历史回传；`stream_options` 也不再注入，流式用量取决于上游是否主动下发 usage。
+- **上游兼容降级**：`reasoning_effort` / `parallel_tool_calls` / `prompt_cache_key` / `service_tier` / `tool_choice` 被上游 4xx 指名拒绝时自动摘掉该字段重发（一次转发最多 3 次上游尝试）。`reasoning_content` 不做额外剥除或学习切换，按 crate 默认随历史回传；宿主显式关闭 crate 的 `stream_options` 自动注入，流式用量取决于上游是否主动下发 usage（下游显式传入的 `stream_options` 仍原样透传）。
 - **配置迁移**：旧 OpenCode 默认地址（`/inference/openai/v1`、旧 `/inference/v1`、更早 `/zen/v1`）与默认开启的客户端身份一起出现时，读取配置会一次性清空 base_url 并关闭兼容代理；自定义上游地址保持不变。已移除的 `compat_proxy_identity_enabled` 与已下线的 `compat_proxy_nudge_enabled`（含旧键 `zen_proxy_nudge_enabled`）都会在读取配置时丢弃，后续保存自然从文件中消失。
 - **OpenCode 用户**：codex-ui 不再模拟 OpenCode 客户端，也不承诺通过 OpenCode Console 的免费层校验。请改接独立项目 `D:\github\opencode-proxy`。该项目保存了 OpenCode UA、org/project/session 身份、TLS 指纹和门禁历史；org ID 自动导入、服务启动与发布仍是后续工作。
-- **构建**：兼容代理使用通用 `reqwest` 传输，另引入独立 crate `openai-compat`（固定 git rev）；不再引入 `wreq`、BoringSSL、NASM 或 libclang 构建前置，GitHub Actions 和本地构建脚本也不再准备这些工具。
+- **构建**：兼容代理使用通用 `reqwest` 传输，另引入独立 crate `openai-compat`（tag `v0.3.0`）；不再引入 `wreq`、BoringSSL、NASM 或 libclang 构建前置，GitHub Actions 和本地构建脚本也不再准备这些工具。
 #### 兼容代理：指标口径
 
 - **兼容代理的指标口径**：上游 usage 里的 `cache_write_tokens` 在 OpenAI 兼容端点上恒为 0（上游明确上报该字段，属正常；有效指标是「缓存读取」与「输入缓存命中率」）；
